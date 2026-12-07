@@ -256,7 +256,7 @@ public class IndexModel(
         return RedirectToPage();
     }
 
-    public async Task<IActionResult> OnGetExportPdfAsync()
+    public async Task<IActionResult> OnGetExportPdfAsync(bool includePrices = true)
     {
         try
         {
@@ -306,9 +306,11 @@ public class IndexModel(
                 }
             }
 
-            var htmlContent = GeneratePdfHtml(allProducts, productImages);
-            var fileName = $"Urun_Fiyat_Katalogu_{DateTime.Now:yyyyMMdd_HHmmss}.pdf";
-            var pdfBytes = await pdfService.GeneratePdfFromHtmlAsync(htmlContent, fileName);
+            var htmlContent = GeneratePdfHtml(allProducts, productImages, includePrices);
+            var fileName = includePrices
+                ? $"Urun_Fiyat_Katalogu_{DateTime.Now:yyyyMMdd_HHmmss}.pdf"
+                : $"Urun_Katalogu_{DateTime.Now:yyyyMMdd_HHmmss}.pdf";
+            var pdfBytes = await pdfService.GeneratePdfFromHtmlAsync(htmlContent, fileName, includePrices);
 
             return File(pdfBytes, "application/pdf", fileName);
         }
@@ -403,22 +405,29 @@ public class IndexModel(
         }
     }
 
-    private string GeneratePdfHtml(List<Product> products, Dictionary<int, ProductImage?> productImages)
+    private string GeneratePdfHtml(List<Product> products, Dictionary<int, ProductImage?> productImages, bool includePrices)
     {
+        var catalogTitle = includePrices ? "Ürün Fiyat Kataloğu" : "Ürün Kataloğu";
+        var priceHeaders = includePrices
+            ? @"
+                        <th>Fiyat (₺)</th>
+                        <th>Fiyat ($)</th>
+                        <th>Fiyat (€)</th>"
+            : "";
         var html = $@"
         <!DOCTYPE html>
         <html lang='tr'>
         <head>
             <meta charset='utf-8'>
             <meta name='viewport' content='width=device-width, initial-scale=1.0'>
-            <title>Ürün Fiyat Kataloğu</title>
+            <title>{catalogTitle}</title>
             <style>
                 {GetPdfStyles()}
             </style>
         </head>
         <body>
             <div class='header'>
-                <h1>Ürün Fiyat Kataloğu</h1>
+                <h1>{catalogTitle}</h1>
                 <p class='export-date'>Oluşturulma Tarihi: {DateTime.Now:dd.MM.yyyy HH:mm}</p>
                 <p class='product-count'>Toplam {products.Count} ürün</p>
             </div>
@@ -428,10 +437,7 @@ public class IndexModel(
                     <tr>
                         <th>Resim</th>
                         <th>Ürün Kodu</th>
-                        <th>Ürün Adı</th>
-                        <th>Fiyat (₺)</th>
-                        <th>Fiyat ($)</th>
-                        <th>Fiyat (€)</th>
+                        <th>Ürün Adı</th>{priceHeaders}
                     </tr>
                 </thead>
                 <tbody>";
@@ -464,10 +470,10 @@ public class IndexModel(
                             {(string.IsNullOrEmpty(imageSrc) ? "<div class='no-image'>Resim Yok</div>" : $"<img src='{imageSrc}' class='product-image' alt='{product.Name?.Replace("'", "&#39;")}'>")}
                         </td>
                         <td class='code-cell'>U-{product.Id}</td>
-                        <td class='name-cell'>{product.Name?.Replace("'", "&#39;")}</td>
+                        <td class='name-cell'>{product.Name?.Replace("'", "&#39;")}</td>{(includePrices ? $@"
                         <td class='price-cell'>{product.Price:N2}</td>
                         <td class='price-cell'>{product.UsdPrice:N2}</td>
-                        <td class='price-cell'>{product.EuroPrice:N2}</td>
+                        <td class='price-cell'>{product.EuroPrice:N2}</td>" : "")}
                     </tr>";
         }
 

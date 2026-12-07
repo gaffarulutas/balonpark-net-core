@@ -900,9 +900,38 @@
             });
         });
         
-        // PDF Export
+        // PDF Export: ask first whether prices go into the PDF (Fiyatlı / Fiyatsız / İptal)
+        function askPdfPriceChoice() {
+            if (typeof window.Swal === 'undefined') {
+                return Promise.resolve(confirm('PDF\'te fiyatlar gözüksün mü?\n\nTamam: fiyatlı, İptal: fiyatsız'));
+            }
+            return window.Swal.fire({
+                icon: 'question',
+                title: 'Fiyatlar gözüksün mü?',
+                text: 'PDF ürün listesinde fiyatları göstermek istiyor musunuz?',
+                showDenyButton: true,
+                showCancelButton: true,
+                confirmButtonText: 'Fiyatlar gözüksün',
+                denyButtonText: 'Fiyatsız oluştur',
+                cancelButtonText: 'İptal',
+                confirmButtonColor: '#16a34a',
+                denyButtonColor: '#4b5563'
+            }).then(function (r) {
+                if (r.isConfirmed) return true;
+                if (r.isDenied) return false;
+                return null; // cancelled or dismissed
+            });
+        }
+
         $('#exportPdfBtn').on('click', function() {
             const $btn = $(this);
+            askPdfPriceChoice().then(function (includePrices) {
+                if (includePrices === null) return;
+                exportPdf($btn, includePrices);
+            });
+        });
+
+        function exportPdf($btn, includePrices) {
             const originalHtml = $btn.html();
             
             $btn.prop('disabled', true).html('<svg class="w-5 h-5 mr-2 animate-spin inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg> PDF Oluşturuluyor...');
@@ -922,14 +951,19 @@
             if (filterData.ProductIdFilter) queryParams.append('ProductIdFilter', filterData.ProductIdFilter);
             if (filterData.StatusFilter) queryParams.append('StatusFilter', filterData.StatusFilter);
             if (filterData.SortBy) queryParams.append('SortBy', filterData.SortBy);
+            queryParams.append('IncludePrices', includePrices ? 'true' : 'false');
             
             fetch(`/admin/products?handler=ExportPdf&${queryParams.toString()}`)
-                .then(response => response.blob())
+                .then(response => {
+                    if (!response.ok) return response.text().then(t => { throw new Error(t || response.statusText); });
+                    return response.blob();
+                })
                 .then(blob => {
                     const link = document.createElement('a');
                     const url = window.URL.createObjectURL(blob);
+                    const baseName = includePrices ? 'Urun_Fiyat_Katalogu' : 'Urun_Katalogu';
                     link.href = url;
-                    link.download = `Urun_Fiyat_Katalogu_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.pdf`;
+                    link.download = `${baseName}_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.pdf`;
                     document.body.appendChild(link);
                     link.click();
                     document.body.removeChild(link);
@@ -942,7 +976,7 @@
                 .finally(() => {
                     $btn.prop('disabled', false).html(originalHtml);
                 });
-        });
+        }
         
         // Excel Export
         $('#exportExcelBtn').on('click', function() {

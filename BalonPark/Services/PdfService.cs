@@ -43,7 +43,8 @@ public class PdfService(
             // Inter font kayıt edilemezse varsayılan fontları kullan
         }
     }
-    public async Task<byte[]> GeneratePdfFromHtmlAsync(string htmlContent, string fileName = "document.pdf")
+    /// <param name="includePrices">When false the catalog has no price columns (admin chose "Fiyatsız").</param>
+    public async Task<byte[]> GeneratePdfFromHtmlAsync(string htmlContent, string fileName = "document.pdf", bool includePrices = true)
     {
         try
         {
@@ -51,14 +52,14 @@ public class PdfService(
             logger.LogInformation("HTML içeriği (ilk 500 karakter): {Content}", htmlContent?.Substring(0, Math.Min(500, htmlContent?.Length ?? 0)) ?? "");
 
             // Chrome desteği olmadığı için direkt iTextSharp kullan
-            return await GeneratePdfWithiTextSharpAsync(htmlContent ?? "", fileName);
+            return await GeneratePdfWithiTextSharpAsync(htmlContent ?? "", fileName, includePrices);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "iTextSharp hatası, basit PDF deneniyor");
             try
             {
-                return await GenerateSimplePdfAsync(htmlContent, fileName);
+                return await GenerateSimplePdfAsync(htmlContent ?? "", fileName, includePrices);
             }
             catch (Exception simpleEx)
             {
@@ -1085,7 +1086,7 @@ public class PdfService(
     }
 
 
-    private async Task<byte[]> GeneratePdfWithiTextSharpAsync(string htmlContent, string fileName)
+    private async Task<byte[]> GeneratePdfWithiTextSharpAsync(string htmlContent, string fileName, bool includePrices)
     {
         try
         {
@@ -1097,7 +1098,7 @@ public class PdfService(
 
             AddHeaderToDocument(document);
 
-            var products = ParseProductsFromHtml(htmlContent);
+            var products = ParseProductsFromHtml(htmlContent, includePrices);
             logger.LogInformation("Parse edilen ürün sayısı: {Count}", products.Count);
 
             if (products.Count == 0)
@@ -1111,7 +1112,7 @@ public class PdfService(
                 document.Add(new Paragraph("Ürün Kataloğu", GetTurkishFont(14, Font.BOLD, new BaseColor(28, 28, 28))) { SpacingAfter = 2 });
                 document.Add(new Paragraph($"{products.Count} ürün listeleniyor.", GetTurkishFont(10, Font.NORMAL, BaseColor.GRAY)) { SpacingAfter = CatalogSectionSpacing });
 
-                var table = new PdfPTable(6)
+                var table = new PdfPTable(includePrices ? 6 : 3)
                 {
                     WidthPercentage = 100,
                     HeaderRows = 1,
@@ -1119,10 +1120,12 @@ public class PdfService(
                     SpacingAfter = CatalogSectionSpacing,
                     HorizontalAlignment = Element.ALIGN_LEFT
                 };
-                table.SetWidths([0.9f, 0.9f, 2.6f, 1.2f, 1.2f, 1.2f]);
+                table.SetWidths(includePrices ? [0.9f, 0.9f, 2.6f, 1.2f, 1.2f, 1.2f] : [0.9f, 0.9f, 6.2f]);
 
                 var headerFont = GetTurkishFont(9, Font.BOLD, BaseColor.WHITE);
-                var headers = new[] { "Resim", "Kod", "Ürün Adı", "Fiyat (TL)", "Fiyat (USD)", "Fiyat (EURO)" };
+                var headers = includePrices
+                    ? new[] { "Resim", "Kod", "Ürün Adı", "Fiyat (TL)", "Fiyat (USD)", "Fiyat (EURO)" }
+                    : new[] { "Resim", "Kod", "Ürün Adı" };
                 foreach (var h in headers)
                 {
                     var headerCell = new PdfPCell(new Phrase(h, headerFont))
@@ -1216,6 +1219,12 @@ public class PdfService(
                     };
                     table.AddCell(nameCell);
 
+                    if (!includePrices)
+                    {
+                        htmlRowIndex++;
+                        continue;
+                    }
+
                     var priceCellTl = new PdfPCell(new Phrase($"{product.Price:N2}", priceFont))
                     {
                         HorizontalAlignment = Element.ALIGN_RIGHT,
@@ -1265,7 +1274,7 @@ public class PdfService(
         }
     }
 
-    private List<ProductInfo> ParseProductsFromHtml(string htmlContent)
+    private List<ProductInfo> ParseProductsFromHtml(string htmlContent, bool includePrices)
     {
         var products = new List<ProductInfo>();
 
@@ -1295,10 +1304,11 @@ public class PdfService(
             {
                 var cells = row.SelectNodes("td");
                 logger.LogInformation("Satırda {CellCount} hücre bulundu", cells?.Count ?? 0);
-                if (cells == null || cells.Count < 6)
+                var minCells = includePrices ? 6 : 3; // Resim, Kod, Ad (+ TL, USD, EUR)
+                if (cells == null || cells.Count < minCells)
                 {
-                    logger.LogWarning("Satırda yeterli hücre yok (minimum 6 gerekli), atlanıyor");
-                    continue; // Resim, Kod, Ad, TL, USD, EUR
+                    logger.LogWarning("Satırda yeterli hücre yok (minimum {MinCells} gerekli), atlanıyor", minCells);
+                    continue;
                 }
                 var product = new ProductInfo();
                 
@@ -1392,6 +1402,12 @@ public class PdfService(
                 if (string.IsNullOrEmpty(product.SubCategorySlug))
                 {
                     product.SubCategorySlug = "tum-urunler";
+                }
+
+                if (!includePrices)
+                {
+                    products.Add(product);
+                    continue;
                 }
 
                 // Fiyat TL (4. hücre) - Metin formatında parsing
@@ -1519,7 +1535,7 @@ public class PdfService(
         public string? ImageUrl { get; set; }
     }
 
-    private Task<byte[]> GenerateSimplePdfAsync(string htmlContent, string fileName)
+    private Task<byte[]> GenerateSimplePdfAsync(string htmlContent, string fileName, bool includePrices)
     {
         try
         {
@@ -1534,7 +1550,7 @@ public class PdfService(
             AddHeaderToDocument(document);
 
             // HTML içeriğinden ürün bilgilerini parse et
-            var products = ParseProductsFromHtml(htmlContent);
+            var products = ParseProductsFromHtml(htmlContent, includePrices);
 
             if (products.Count == 0)
             {
@@ -1567,8 +1583,11 @@ public class PdfService(
                     document.Add(details);
 
                     // Fiyatlar
-                    var prices = new Paragraph($"  {product.Price:N2} | USD {product.UsdPrice:N2} | EURO {product.EuroPrice:N2}", priceFont);
-                    document.Add(prices);
+                    if (includePrices)
+                    {
+                        var prices = new Paragraph($"  {product.Price:N2} | USD {product.UsdPrice:N2} | EURO {product.EuroPrice:N2}", priceFont);
+                        document.Add(prices);
+                    }
 
                     document.Add(new Paragraph(" ")); // Boş satır
                 }
